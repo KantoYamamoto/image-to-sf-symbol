@@ -37,7 +37,38 @@ if CommandLine.arguments[1] == "make" {
         </svg>
         """
     try narrow.write(to: file("narrow.svg"), atomically: true, encoding: .utf8)
+    let cutout = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+        <rect x="6" y="6" width="88" height="88"/>
+        <rect x="10" y="10" width="80" height="80" fill="white"/>
+        </svg>
+        """
+    try cutout.write(to: file("cutout.svg"), atomically: true, encoding: .utf8)
+    let hairline = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+        <rect x="49.5" y="10" width="1" height="80"/>
+        </svg>
+        """
+    try hairline.write(to: file("hairline.svg"), atomically: true, encoding: .utf8)
+    let hole = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+        <path fill-rule="evenodd" d="M10 10H90V90H10Z M49 49V51H51V49Z"/>
+        </svg>
+        """
+    try hole.write(to: file("hole.svg"), atomically: true, encoding: .utf8)
+    let wide = narrow.replacingOccurrences(of: "x=\"46\"", with: "x=\"55\"")
+    try wide.write(to: file("wide.svg"), atomically: true, encoding: .utf8)
 } else {
+    let options = try read("auto/ink-options.png")
+    precondition(options.pixelsWide == 960)
+    for (column, expected) in [[true, true], [false, true], [true, false]].enumerated() {
+        let samples = [160, 42].map { options.colorAt(x: column * 320 + $0, y: 158)!.redComponent < 0.5 }
+        precondition(samples == expected, "Wrong ink comparison in column \(column)")
+    }
+    let auto = try read("auto/preview.png")
+    let frame = try read("frame/preview.png")
+    precondition(auto.colorAt(x: 384, y: 384)!.redComponent < 0.5)
+    precondition(frame.colorAt(x: 384, y: 384)!.redComponent > 0.5)
     for name in ["png", "jpeg", "dark"] {
         let rep = try read("\(name)/preview.png")
         func filled(_ x: Int, _ y: Int) -> Bool { rep.colorAt(x: x, y: y)!.redComponent < 0.5 }
