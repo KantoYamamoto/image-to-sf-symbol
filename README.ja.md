@@ -61,6 +61,26 @@ Image("custom.beacon")
 
 UIKitでは `UIImage(named: "custom.beacon")` で読み込みます。最終的な位置や周囲の文字とのバランスは、使うアプリの画面でも確認してください。
 
+## 白い穴が埋まるとき
+
+[ボタンのSVG](examples/button.svg)には、白で塗った糸通しの穴が4つあります。背景の透過だけで輪郭を選ぶと、穴まで塗られて丸い円になります。
+
+![左から、透過で選んだ円、暗い部分を選んだ4つ穴のボタン、明るい部分を選んだ4つの点](examples/ink-options.png)
+
+`--ink auto` が透過を選び、不透明な部分の明暗で形が変わる場合は、候補のマスクを `ink-options.png` に並べます。左端が今回採用したマスクです。ボタンの穴を残すには、出力先を変えて `--ink dark` で作り直します。
+
+```sh
+swift "$scripts/symbol.swift" examples/button.svg custom.button button-auto
+swift "$scripts/symbol.swift" examples/button.svg custom.button button-dark --ink dark
+swift "$scripts/check.swift" button-dark
+```
+
+## 小さいサイズでの見え方
+
+`check.swift` は各ウェイトをAppKitで2倍解像度で描画します。13・17ptで不透明度が50%以上の画素がない場合や、同じウェイトの64ptと比べて独立した形や穴が減った場合は、`Review` にサイズとウェイトを表示します。警告が出てもアセットは使えます。`proof.png` の左2列で確認し、必要に応じて線を太くしたり隙間を広げたりしてください。実際の見え方は端末や配置によっても変わります。
+
+`--weights variable` では、元の線が細いときにUltralightが消えにくいよう、塗り面積と輪郭の長さに応じて線を細くする量を抑えます。
+
 ## 変換の調整
 
 PNG、JPEG、HEIC、WebP、基本図形やパスで構成したSVGに対応します。入力は32 MBまでです。SVGも長辺768pxで輪郭を取り直すので、細部が変わることがあります。HEICが制限付きの環境で単色になる場合は、PNGやJPEGに書き出してから試してください。
