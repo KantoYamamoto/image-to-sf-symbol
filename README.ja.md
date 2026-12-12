@@ -42,17 +42,21 @@ Light、Regular、Boldで、17ptでも窓の穴が見えるか確認して。
 
 ```sh
 scripts=skills/image-to-sf-symbol/scripts
-swift "$scripts/symbol.swift" examples/beacon.svg custom.beacon output --weights three
+swift "$scripts/symbol.swift" examples/beacon.svg custom.beacon output --weights variable --layers accents
 swift "$scripts/check.swift" output
 ```
 
 1. `output/preview.png` で、輪郭や穴が元画像の意図に合っているか確認します。一致率は抽出した白黒のマスクとベクター図形を比較した値です。
 2. `output/proof.png` で、Xcodeの `actool` でコンパイルしたシンボルが小さいサイズでも読めるか確認します。
-3. アプリ側に同名のアセットがないことを確かめ、`output/Assets.xcassets/custom.beacon.symbolset` だけを既存のアセットカタログにコピーします。
+3. [alignment.png](examples/alignment.png) で、文字と並べたときの太さや余白を確認します。サンプルでは[光線を別の色にした描画結果](examples/palette.png)も確認できます。
+4. アプリ側に同名のアセットがないことを確かめ、`output/Assets.xcassets/custom.beacon.symbolset` だけを既存のアセットカタログにコピーします。
 
 ```swift
 Image("custom.beacon")
-    .font(.system(size: 17, weight: .bold))
+    .font(.body.weight(.semibold))
+    .symbolRenderingMode(.palette)
+    .foregroundStyle(.primary, .orange)
+    .accessibilityLabel("灯台")
 ```
 
 UIKitでは `UIImage(named: "custom.beacon")` で読み込みます。最終的な位置や周囲の文字とのバランスは、使うアプリの画面でも確認してください。
@@ -69,6 +73,16 @@ PNG、JPEG、HEIC、WebP、基本図形やパスで構成したSVGに対応し�
 | 輪郭が単純になりすぎる | `--tolerance` を初期値の1.35より小さくする |
 | 太字で隣の線がつながる | 元の隙間を広げるか、`--weights regular` で標準の太さだけ作る |
 
-標準ではRegularのS・M・Lを生成します。`--weights three` は輪郭を内外に調整してLightとBoldを追加し、輪郭の数が変わった場合は出力を中止します。静的な単色シンボルに対応しており、ウェイトの連続補間、多色レイヤー、アニメーション用の注釈は含みません。
+標準ではRegularのS・M・Lを生成します。用途に応じてオプションを選べます。
+
+| オプション | 使いどころ |
+| --- | --- |
+| `--weights variable` | Ultralight-S・Regular-S・Black-Sの対応する点を保ち、システムが9ウェイト×3スケールに補間できるようにします。細い線や狭い隙間で形を保てない場合は出力を中止します。 |
+| `--weights three` | Light・Regular・Boldの各3スケールを静的に作ります。 |
+| `--layers accents` | 最大の輪郭と内側を主役にし、外のパーツを第2レイヤーにします。階層表示とパレット表示に対応します。`regular` か `variable` と組み合わせます。 |
+| `--left-margin 6 --right-margin 10` | 見た目の偏りを補正します。M基準で初期値は左右各8、指定範囲は−32〜32です。負の値では隣の文字との重なりを確認してください。 |
+| `--template 7` | Xcode 26以降向けの形式を選びます。旧環境との互換性のため、初期値は4です。 |
+
+色の分け方は図形の位置から推定します。自動で色を埋め込む機能やDrawアニメーションの注釈は含みません。必要に応じて[Appleのツールを使った仕上げ方](skills/image-to-sf-symbol/references/apple.md)を参照してください。操作用のアイコンでは、VoiceOverが操作の内容を読み上げるようにラベルを設定します。
 
 テストは `bash tests/run.sh` で実行できます。[MITライセンス](LICENSE)

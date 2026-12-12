@@ -28,9 +28,23 @@ func compile(_ catalog: URL, into bundle: URL) throws {
     }
 }
 
-func proof(_ image: NSImage, weights: Bool) throws -> Data {
+typealias Row = (String, NSFont.Weight)
+
+func rows(for svg: String) -> [Row] {
+    if svg.contains("id=\"Ultralight-S\"") && svg.contains("id=\"Black-S\"") {
+        return [
+            ("Ultralight", .ultraLight), ("Thin", .thin), ("Light", .light),
+            ("Regular", .regular), ("Medium", .medium), ("Semibold", .semibold),
+            ("Bold", .bold), ("Heavy", .heavy), ("Black", .black),
+        ]
+    }
+    if svg.contains("id=\"Bold-M\"") { return [("Light", .light), ("Regular", .regular), ("Bold", .bold)] }
+    return [("Regular", .regular)]
+}
+
+func proof(_ image: NSImage, rows: [Row], alignment: Bool, accents: Bool) throws -> Data {
     let width = 1080
-    let height = weights ? 540 : 360
+    let height = alignment ? (rows.count + 1) * 112 : max(360, rows.count * 180)
     guard
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
@@ -43,37 +57,83 @@ func proof(_ image: NSImage, weights: Bool) throws -> Data {
     let cg = context.cgContext
     cg.scaleBy(x: 2, y: 2)
     let half = CGFloat(height) / 4
-    let rows: [(String, NSFont.Weight)] =
-        weights
-        ? [("Light", .light), ("Regular", .regular), ("Bold", .bold)] : [("Regular", .regular)]
-    for dark in [false, true] {
-        let bottom = dark ? 0 : half
-        let ink = dark ? NSColor.white : NSColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1)
-        let paper = dark ? NSColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1) : .white
-        paper.setFill()
-        CGRect(x: 0, y: bottom, width: 540, height: half).fill()
-        for (index, row) in rows.enumerated() {
-            let y = bottom + half * (1 - (CGFloat(index) + 0.5) / CGFloat(rows.count))
-            (row.0 as NSString).draw(
-                at: CGPoint(x: 24, y: y - 8),
-                withAttributes: [
-                    .font: NSFont.systemFont(ofSize: 13, weight: row.1), .foregroundColor: ink,
-                ])
-            for (column, size) in [13.0, 17, 24, 32, 40].enumerated() {
-                let style = NSImage.SymbolConfiguration(pointSize: size, weight: row.1, scale: .medium)
-                    .applying(.init(paletteColors: [ink]))
-                guard let icon = image.withSymbolConfiguration(style), icon.size.width > 0 else {
-                    throw Failure("AppKit could not configure the symbol.")
+    if alignment {
+        try drawAlignment(image, rows: rows, height: CGFloat(height) / 2)
+    } else {
+        let orange = NSColor(red: 0.76, green: 0.31, blue: 0.02, alpha: 1)
+        for dark in [false, true] {
+            let bottom = dark ? 0 : half
+            let ink = dark ? NSColor.white : NSColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1)
+            let paper = dark ? NSColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1) : .white
+            paper.setFill()
+            CGRect(x: 0, y: bottom, width: 540, height: half).fill()
+            for (index, row) in rows.enumerated() {
+                let y = bottom + half * (1 - (CGFloat(index) + 0.5) / CGFloat(rows.count))
+                (row.0 as NSString).draw(
+                    at: CGPoint(x: 24, y: y - 8),
+                    withAttributes: [
+                        .font: NSFont.systemFont(ofSize: 13, weight: row.1), .foregroundColor: ink,
+                    ])
+                for (column, size) in [13.0, 17, 24, 32, 40].enumerated() {
+                    let style = NSImage.SymbolConfiguration(pointSize: size, weight: row.1, scale: .medium)
+                        .applying(
+                            .init(paletteColors: accents ? [ink, dark ? .systemYellow : orange] : [ink]))
+                    guard let icon = image.withSymbolConfiguration(style), icon.size.width > 0 else {
+                        throw Failure("AppKit could not configure the symbol.")
+                    }
+                    let x = 145.0 + CGFloat(column) * 85
+                    icon.draw(
+                        at: CGPoint(x: x - icon.size.width / 2, y: y - icon.size.height / 2),
+                        from: .zero, operation: .sourceOver, fraction: 1)
                 }
-                let x = 145.0 + CGFloat(column) * 85
-                icon.draw(
-                    at: CGPoint(x: x - icon.size.width / 2, y: y - icon.size.height / 2),
-                    from: .zero, operation: .sourceOver, fraction: 1)
             }
         }
     }
     guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure("Cannot encode proof.") }
     return png
+}
+
+// Use the symbol's own baseline. Centering its bounding box would conceal
+// bad guides. The reference letters use the same weight and size as the image.
+func drawAlignment(_ image: NSImage, rows: [Row], height: CGFloat) throws {
+    let ink = NSColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1)
+    NSColor.white.setFill()
+    CGRect(x: 0, y: 0, width: 540, height: height).fill()
+    let scales: [(String, NSImage.SymbolScale)] = [("Small", .small), ("Medium", .medium), ("Large", .large)]
+    for (column, item) in scales.enumerated() {
+        let x = CGFloat(170 + column * 142)
+        let label = item.0 as NSString
+        let style: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink,
+        ]
+        label.draw(
+            at: CGPoint(x: x - label.size(withAttributes: style).width / 2, y: height - 36), withAttributes: style)
+        for (index, row) in rows.enumerated() {
+            let baseline = height - 92 - CGFloat(index) * 56
+            let font = NSFont.systemFont(ofSize: 24, weight: row.1)
+            if column == 0 {
+                (row.0 as NSString).draw(at: CGPoint(x: 14, y: baseline + 1), withAttributes: style)
+            }
+            let config = NSImage.SymbolConfiguration(pointSize: 24, weight: row.1, scale: item.1)
+                .applying(.init(paletteColors: [ink]))
+            guard let icon = image.withSymbolConfiguration(config) else { throw Failure("Missing symbol.") }
+            let box = icon.alignmentRect
+            guard box.width > 0, box.height > 0 else { throw Failure("Invalid alignment rectangle.") }
+            NSColor(red: 0.72, green: 0.82, blue: 0.91, alpha: 1).setFill()
+            for y in [baseline, baseline + font.capHeight] {
+                CGRect(x: x - 63, y: y, width: 126, height: 0.5).fill()
+            }
+            icon.draw(
+                at: CGPoint(x: x - box.midX, y: baseline - box.minY), from: .zero, operation: .sourceOver,
+                fraction: 1)
+            let style: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+            let letter = "A" as NSString
+            let left = x - box.width / 2 - letter.size(withAttributes: style).width
+            for origin in [left, x + box.width / 2] {
+                letter.draw(at: CGPoint(x: origin, y: baseline + font.descender), withAttributes: style)
+            }
+        }
+    }
 }
 
 func verify(_ output: URL) throws {
@@ -91,7 +151,17 @@ func verify(_ output: URL) throws {
         throw Failure("AppKit could not load \(name) from Assets.car.")
     }
     let destination = output.appendingPathComponent("proof.png")
-    try proof(image, weights: svg.contains("id=\"Bold-M\"")).write(to: destination, options: .withoutOverwriting)
+    let alignment = output.appendingPathComponent("alignment.png")
+    guard !fm.fileExists(atPath: destination.path), !fm.fileExists(atPath: alignment.path) else {
+        throw Failure("A proof already exists. Check a fresh output directory.")
+    }
+    let weights = rows(for: svg)
+    let accents = svg.contains("hierarchical-1:secondary")
+    let chart = try proof(image, rows: weights, alignment: true, accents: accents)
+    try proof(image, rows: weights, alignment: false, accents: accents).write(
+        to: destination, options: .withoutOverwriting)
+    try chart.write(to: alignment, options: .withoutOverwriting)
+    print("Text alignment · \(weights.count) weights × 3 scales: \(alignment.path)")
     print("AppKit rendered \(name) at 13, 17, 24, 32 and 40 pt: \(destination.path)")
 }
 

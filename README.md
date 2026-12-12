@@ -44,20 +44,24 @@ From a checkout of this repository, choose a new output directory.
 
 ```sh
 scripts=skills/image-to-sf-symbol/scripts
-swift "$scripts/symbol.swift" examples/beacon.svg custom.beacon output --weights three
+swift "$scripts/symbol.swift" examples/beacon.svg custom.beacon output --weights variable --layers accents
 swift "$scripts/check.swift" output
 ```
 
 - Compare `output/preview.png` with the original. The overlap score measures fidelity to the selected mask, so inspect the subject and gaps yourself.
 - Open `output/proof.png` to see the compiled result. The checker runs `xcrun actool`, loads the asset from a temporary bundle and renders it with AppKit.
+- Check [alignment.png](examples/alignment.png) for the baseline, cap height and spacing at all three scales. The [two-color proof](examples/palette.png) shows all nine weights for this example.
 - Copy **only** `output/Assets.xcassets/custom.beacon.symbolset` into your app's existing asset catalog. Check for an existing asset of that name first.
 
 ```swift
 Image("custom.beacon")
-    .font(.system(size: 17, weight: .bold))
+    .font(.body.weight(.semibold))
+    .symbolRenderingMode(.palette)
+    .foregroundStyle(.primary, .orange)
+    .accessibilityLabel("Lighthouse")
 ```
 
-Use `UIImage(named: "custom.beacon")` in UIKit. This is an app asset. See [Apple’s guide to custom symbols](https://developer.apple.com/documentation/uikit/creating-custom-symbol-images-for-your-app).
+Use `UIImage(named: "custom.beacon")` in UIKit. This is an app asset. See [Apple’s guide to custom symbols](https://developer.apple.com/documentation/technologyoverviews/creating-custom-sf-symbols).
 
 ## Controls and limits
 
@@ -71,8 +75,12 @@ Input can be PNG, JPEG, HEIC, WebP or a self-contained SVG with paths and basic 
 | `--tolerance 0.5…5` | Simplify the outline in pixels. Default 1.35. Reduce to keep detail. |
 | `--weights regular` | Default. One monochrome drawing at S/M/L. |
 | `--weights three` | Add static Light and Bold at S/M/L. Reject offsets that change the contour count. |
+| `--weights variable` | Emit matching Ultralight-S, Regular-S and Black-S sources for system interpolation across nine weights and three scales. The generator tries smaller offsets if details collide and stops if it cannot preserve the contours. |
+| `--layers accents` | Place the largest outline and its interior in the primary layer and exterior accents in the secondary layer. Enables hierarchical and palette rendering with regular or variable weights. |
+| `--left-margin 6 --right-margin 10` | Adjust optical spacing. Each defaults to 8 Medium-scale units. Range −32 to 32. Check negative margins for collisions with adjacent text. |
+| `--template 7` | Target the template format for Xcode 26 or later. The default is v4 for compatibility. |
 
-Review the smallest size even after checks pass. Narrow gaps may close visually. There is no continuous weight interpolation, multicolor layer authoring or animation metadata. Test in your app for final platform-specific placement.
+Review the smallest size even after checks pass. Narrow gaps may close visually. Layer assignment is geometric. Check that it matches your intent. For intrinsic colors or Draw annotations, see the [Apple workflow](skills/image-to-sf-symbol/references/apple.md). Use a localized action label for icon-only controls. Test in your app for final platform-specific placement.
 
 ## Development
 

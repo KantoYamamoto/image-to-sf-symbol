@@ -58,4 +58,37 @@ if CommandLine.arguments[1] == "make" {
     }
     let masses = [ink(0), ink(1), ink(2)]
     precondition(masses[0] > 0 && masses[0] < masses[1] && masses[1] < masses[2], "Weight order: \(masses)")
+
+    let variable = try read("variable/proof.png")
+    let chart = try read("variable/alignment.png")
+    precondition(chart.pixelsHigh == 1120 && variable.pixelsHigh == 1620)
+    var previous = 0
+    for row in 0..<9 {
+        var main = 0
+        var accent = 0
+        for y in (row * 90)..<(row * 90 + 90) {
+            for x in 880..<1060 {
+                let color = variable.colorAt(x: x, y: y)!
+                if color.redComponent < 0.5 { main += 1 }
+                if color.redComponent - color.blueComponent > 0.4 { accent += 1 }
+            }
+        }
+        precondition(main > previous && accent > 0, "Missing interpolation or palette at row \(row)")
+        previous = main
+    }
+    // The compiler can accept an incomplete template and substitute a single
+    // weight. Compare the exported commands as well as the rendered pixels.
+    let document = try XMLDocument(
+        contentsOf: file("variable/Assets.xcassets/custom.variable.symbolset/custom.variable.svg"))
+    var commands = [[String]]()
+    for weight in ["Ultralight", "Regular", "Black"] {
+        let nodes = try document.nodes(forXPath: "//*[@id='\(weight)-S']/*[local-name()='path']")
+        precondition(nodes.count == 2)
+        commands.append(
+            nodes.map { node in
+                let data = (node as! XMLElement).attribute(forName: "d")!.stringValue!
+                return data.filter { $0.isLetter }
+            })
+    }
+    precondition(commands[0] == commands[1] && commands[1] == commands[2])
 }

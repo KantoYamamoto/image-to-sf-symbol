@@ -9,11 +9,14 @@ struct Problem: Error, CustomStringConvertible {
 
 let usage = """
     swift symbol.swift INPUT NAME OUTPUT [--ink auto|alpha|dark|light] [--threshold 1...254]
-                                        [--tolerance 0.5...5] [--min-area 0...5000] [--weights regular|three]
+                                        [--tolerance 0.5...5] [--min-area 0...5000] [--weights regular|three|variable]
+                                        [--layers single|accents] [--template 4|7] [--left-margin N] [--right-margin N]
     OUTPUT must be a new directory. Area and tolerance are measured on a 768 px working grid.
     """
 
 enum Ink: String { case auto, alpha, dark, light }
+
+enum Weights: String { case regular, three, variable }
 
 struct Settings {
     let source: URL
@@ -23,7 +26,11 @@ struct Settings {
     var threshold: Int?
     var tolerance = 1.35
     var minArea = 24
-    var threeWeights = false
+    var weights = Weights.regular
+    var accents = false
+    var template = 4
+    var leftMargin: CGFloat = 8
+    var rightMargin: CGFloat = 8
 
     init(_ args: [String]) throws {
         guard args.count >= 3, args.count % 2 == 1 else { throw Problem(usage) }
@@ -46,8 +53,17 @@ struct Settings {
                 guard let n = Double(value), (0.5...5).contains(n) else { throw Problem(usage) }
                 tolerance = n
             case "--weights":
-                guard ["regular", "three"].contains(value) else { throw Problem(usage) }
-                threeWeights = value == "three"
+                guard let selection = Weights(rawValue: value) else { throw Problem(usage) }
+                weights = selection
+            case "--layers":
+                guard ["single", "accents"].contains(value) else { throw Problem(usage) }
+                accents = value == "accents"
+            case "--template":
+                guard let n = Int(value), [4, 7].contains(n) else { throw Problem(usage) }
+                template = n
+            case "--left-margin", "--right-margin":
+                guard let n = Double(value), (-32...32).contains(n) else { throw Problem(usage) }
+                if args[i] == "--left-margin" { leftMargin = n } else { rightMargin = n }
             case "--min-area":
                 guard let n = Int(value), (0...5000).contains(n) else { throw Problem(usage) }
                 minArea = n
@@ -272,10 +288,9 @@ func simplify(_ loop: [CGPoint], tolerance: CGFloat) -> [CGPoint] {
     return keep.sorted().map { points[$0] }
 }
 
-func trace(_ mask: Mask, settings: Settings) throws -> CGPath {
-    let path = CGMutablePath()
+func trace(_ mask: Mask, settings: Settings) throws -> [[CGPoint]] {
+    var rings = [[CGPoint]]()
     var removed = 0
-    var count = 0
     var nodes = 0
     for loop in try mask.contours() {
         guard area(loop) >= CGFloat(settings.minArea) else {
@@ -288,23 +303,82 @@ func trace(_ mask: Mask, settings: Settings) throws -> CGPath {
             removed += 1
             continue
         }
-        count += 1
+        rings.append(p)
         nodes += n
+    }
+    print("Contours: \(rings.count) · nodes: \(nodes) · discarded: \(removed)")
+    guard rings.count > 0 else { throw Problem("No usable contours. Lower --min-area or --tolerance.") }
+    guard rings.count <= 128, nodes <= 3000 else {
+        throw Problem("Shape too complex for an icon. Redraw the key silhouette or simplify the mask.")
+    }
+    return rings
+}
+
+// In image coordinates ink is on the right of every directed edge, including
+// holes. Move the vertex along the bisector of the two outward normals.
+func displaced(_ p: [CGPoint], by amount: CGFloat) throws -> [CGPoint] {
+    guard amount != 0 else { return p }
+    let n = p.count
+    let normals = (0..<n).map { i -> CGPoint in
+        let a = p[i]
+        let b = p[(i + 1) % n]
+        let length = distance(a, b)
+        return CGPoint(x: (b.y - a.y) / length, y: (a.x - b.x) / length)
+    }
+    var shifted = try (0..<n).map { i in
+        let a = normals[(i + n - 1) % n]
+        let b = normals[i]
+        let divisor = 1 + a.x * b.x + a.y * b.y
+        guard divisor > 0.1 else { throw Problem("Acute corner. Simplify or use --weights regular.") }
+        let step = amount / divisor
+        return CGPoint(x: p[i].x + (a.x + b.x) * step, y: p[i].y + (a.y + b.y) * step)
+    }
+    // Limit compression along short edges at rounded corners. Share the
+    // correction between both endpoints so the contour order is unchanged.
+    for _ in 0..<4 {
+        for i in p.indices {
+            let j = (i + 1) % n
+            let dx = p[j].x - p[i].x
+            let dy = p[j].y - p[i].y
+            let projected = (shifted[j].x - shifted[i].x) * dx + (shifted[j].y - shifted[i].y) * dy
+            let ratio = projected / (dx * dx + dy * dy)
+            if ratio < 0.25 {
+                let correction = (0.25 - ratio) / 2
+                shifted[i].x -= correction * dx
+                shifted[i].y -= correction * dy
+                shifted[j].x += correction * dx
+                shifted[j].y += correction * dy
+            }
+        }
+    }
+    return shifted
+}
+
+func draw(_ rings: [[CGPoint]], offset: CGFloat = 0) throws -> CGPath {
+    let path = CGMutablePath()
+    for original in rings {
+        let p = try displaced(original, by: offset)
+        let n = p.count
         // Smooth gentle turns with tangent-aligned cubics. Preserve corners.
         func handle(_ i: Int, toward j: Int) -> CGPoint {
-            let a = p[(i + n - 1) % n]
-            let b = p[i]
-            let c = p[(i + 1) % n]
+            let a = original[(i + n - 1) % n]
+            let b = original[i]
+            let c = original[(i + 1) % n]
             let dot = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)
-            guard dot > 0.65 * distance(a, b) * distance(b, c) else { return b }
-            let scale = (j == (i + 1) % n ? 1.0 : -1.0) * distance(b, p[j]) / (3 * distance(a, c))
-            return CGPoint(x: b.x + (c.x - a.x) * scale, y: b.y + (c.y - a.y) * scale)
+            guard dot > 0.65 * distance(a, b) * distance(b, c) else { return p[i] }
+            let scale = (j == (i + 1) % n ? 1.0 : -1.0) * distance(p[i], p[j]) / (3 * distance(a, c))
+            return CGPoint(x: p[i].x + (c.x - a.x) * scale, y: p[i].y + (c.y - a.y) * scale)
         }
         path.move(to: p[0])
         for i in 0..<n {
             let j = (i + 1) % n
             let a = handle(i, toward: j)
             let b = handle(j, toward: i)
+            let dx = original[j].x - original[i].x
+            let dy = original[j].y - original[i].y
+            guard (p[j].x - p[i].x) * dx + (p[j].y - p[i].y) * dy > 0 else {
+                throw Problem("An edge collapsed. Simplify the outline or use --weights three or regular.")
+            }
             if a == p[i] && b == p[j] {
                 path.addLine(to: p[j])
             } else {
@@ -313,15 +387,10 @@ func trace(_ mask: Mask, settings: Settings) throws -> CGPath {
         }
         path.closeSubpath()
     }
-    print("Contours: \(count) · nodes: \(nodes) · discarded: \(removed)")
-    guard count > 0 else { throw Problem("No usable contours. Lower --min-area or --tolerance.") }
-    guard count <= 128, nodes <= 3000 else {
-        throw Problem("Shape too complex for an icon. Redraw the key silhouette or simplify the mask.")
-    }
     return path
 }
 
-func number(_ x: CGFloat) -> String { String(format: "%.3f", Double(x)) }
+func number(_ x: CGFloat) -> String { String(format: "%.7f", Double(x)) }
 
 func fit(_ path: CGPath, center: CGPoint, scale: CGFloat) throws -> CGPath {
     let box = path.boundingBoxOfPath
@@ -332,7 +401,8 @@ func fit(_ path: CGPath, center: CGPoint, scale: CGFloat) throws -> CGPath {
     return result
 }
 
-func pathData(_ path: CGPath) -> String {
+func pathData(_ path: CGPath) throws -> [String] {
+    var contours = [String]()
     var svg = ""
     path.applyWithBlock { e in
         let p = e.pointee.points
@@ -342,22 +412,63 @@ func pathData(_ path: CGPath) -> String {
         case .addLineToPoint: svg += "L" + xy(0)
         case .addCurveToPoint: svg += "C" + xy(0) + " " + xy(1) + " " + xy(2)
         case .addQuadCurveToPoint: svg += "Q" + xy(0) + " " + xy(1)
-        case .closeSubpath: svg += "Z"
+        case .closeSubpath:
+            contours.append(svg + "Z")
+            svg = ""
         @unknown default: break
         }
     }
-    return svg
+    guard !contours.isEmpty, svg.isEmpty else { throw Problem("Symbol outlines must be closed.") }
+    return contours
 }
 
+typealias Variant = (weight: String, column: CGFloat, path: CGPath)
+
 // Change stroke mass at the boundary without rescaling the underlying drawing.
-func variants(_ base: CGPath, three: Bool) throws -> [(String, CGFloat, CGPath)] {
-    let regular: (String, CGFloat, CGPath) = ("Regular", 1449.84, base)
-    guard three else { return [regular] }
+func variants(_ base: CGPath, rings: [[CGPoint]], scale: CGFloat, mode: Weights) throws -> [Variant] {
+    let regular: Variant = ("Regular", 1449.84, base)
+    guard mode != .regular else { return [regular] }
     guard #available(macOS 13, *) else { throw Problem("Extra weights require macOS 13 or later.") }
     func loops(_ path: CGPath) -> Int {
         var n = 0
         path.applyWithBlock { if $0.pointee.type == .moveToPoint { n += 1 } }
         return n
+    }
+    if mode == .variable {
+        // A Boolean stroke offset changes the point count. Reuse the original
+        // ring order and segment types for every interpolation source instead.
+        func commands(_ path: CGPath) -> [CGPathElementType] {
+            var sequence = [CGPathElementType]()
+            path.applyWithBlock { sequence.append($0.pointee.type) }
+            return sequence
+        }
+        let reference = commands(base)
+        func source(_ amount: CGFloat) throws -> CGPath {
+            let shifted = try draw(rings, offset: amount / scale)
+            let result = try fit(shifted, center: .zero, scale: scale)
+            guard commands(result) == reference,
+                loops(result.normalized(using: .winding)) == rings.count
+            else {
+                throw Problem("Weight change merged or split contours. Try --weights three or regular.")
+            }
+            return result
+        }
+        guard loops(base.normalized(using: .winding)) == rings.count else {
+            throw Problem("Regular has intersecting contours. Separate the paths before interpolating.")
+        }
+        func extreme(_ direction: CGFloat) throws -> CGPath {
+            for radius in [2.4, 2.0, 1.7, 1.4] {
+                if let result = try? source(radius * direction) {
+                    print("Boundary offset: \(radius * direction) at medium scale")
+                    return result
+                }
+            }
+            throw Problem(
+                "Cannot preserve the contours across weights. Simplify or use --weights three or regular.")
+        }
+        let ultralight = try extreme(-1)
+        let black = try extreme(1)
+        return [("Ultralight", 559.711, ultralight), regular, ("Black", 2933.4, black)]
     }
     let band = base.copy(strokingWithWidth: 2.6, lineCap: .round, lineJoin: .round, miterLimit: 2)
     let light = base.subtracting(band)
@@ -368,35 +479,77 @@ func variants(_ base: CGPath, three: Bool) throws -> [(String, CGFloat, CGPath)]
     return [("Light", 1153.13, light), regular, ("Bold", 2339.98, bold)]
 }
 
-func symbolSVG(_ path: CGPath, three: Bool) throws -> String {
+// Assign subpaths once before offsetting. Nested holes stay in the same
+// compound path as their outer contour across all interpolation sources.
+func primaryContours(_ rings: [[CGPoint]], settings: Settings) throws -> Set<Int>? {
+    guard settings.accents else { return nil }
+    guard settings.weights != .three else {
+        throw Problem("Accent layers need stable contour order. Use --weights regular or variable.")
+    }
+    let areas = rings.map(area)
+    guard let main = areas.indices.max(by: { areas[$0] < areas[$1] }) else { throw Problem("Empty shape.") }
+    let outline = try draw([rings[main]])
+    let group = Set(rings.indices.filter { $0 == main || outline.contains(rings[$0][0]) })
+    guard group.count < rings.count else {
+        throw Problem("No separate accents outside the main outline. Use --layers single.")
+    }
+    return group
+}
+
+func svgPaths(_ path: CGPath, primary: Set<Int>?, contourCount: Int) throws -> String {
+    let parts = try pathData(path)
+    guard let primary else { return "<path d=\"\(parts.joined())\"/>" }
+    guard parts.count == contourCount else { throw Problem("Layer count changed.") }
+    var main = ""
+    var accents = ""
+    for i in parts.indices {
+        if primary.contains(i) { main += parts[i] } else { accents += parts[i] }
+    }
+    return """
+        <path class="monochrome-0 hierarchical-0:primary" d="\(main)"/>
+        <path class="monochrome-1 hierarchical-1:secondary" d="\(accents)"/>
+        """
+}
+
+func symbolSVG(_ path: CGPath, rings: [[CGPoint]], settings: Settings) throws -> String {
     let bounds = path.boundingBoxOfPath
     let regular = min(88 / bounds.height, 125 / bounds.width)
     let base = try fit(path, center: .zero, scale: regular)
-    let weights = try variants(base, three: three)
+    let weights = try variants(base, rings: rings, scale: regular, mode: settings.weights)
+    let half = base.boundingBoxOfPath.width / 2
+    guard 2 * half + settings.leftMargin + settings.rightMargin > 0 else {
+        throw Problem("Margins leave no layout width.")
+    }
+    let primary = try primaryContours(rings, settings: settings)
     var guides = ""
     var shapes = ""
     for (size, baseline, ratio) in [("S", 696.0, 0.783), ("M", 1126.0, 1.0), ("L", 1556.0, 1.29)] {
-        for (label, y) in [("Baseline", baseline), ("Capline", baseline - 70.46)] {
+        for (label, y) in [("Baseline", baseline), ("Capline", baseline - (size == "S" ? 70.459 : 70.46))] {
             guides += "<line id=\"\(label)-\(size)\" x1=\"263\" x2=\"3036\" y1=\"\(y)\" y2=\"\(y)\"/>\n"
         }
+        if settings.weights == .variable && size != "S" { continue }
         for (weight, x, drawing) in weights {
             let id = weight + "-" + size
-            let half = (base.boundingBoxOfPath.width / 2 + 8) * ratio
+            let left = x - (half + settings.leftMargin) * ratio
+            let right = x + (half + settings.rightMargin) * ratio
             let glyph = try fit(drawing, center: CGPoint(x: 0, y: -35.23), scale: ratio)
-            for (side, pos) in [("left", x - half), ("right", x + half)] {
+            for (side, pos) in [("left", left), ("right", right)] {
                 guides +=
                     "<line id=\"\(side)-margin-\(id)\" x1=\"\(number(pos))\" x2=\"\(number(pos))\" y1=\"\(baseline-105)\" y2=\"\(baseline+35)\"/>\n"
             }
             shapes += """
                 <g id="\(id)" transform="matrix(1 0 0 1 \(x) \(baseline))">
-                <path d="\(pathData(glyph))"/>
+                \(try svgPaths(glyph, primary: primary, contourCount: rings.count))
                 </g>\n
                 """
         }
     }
     return """
         <svg xmlns="http://www.w3.org/2000/svg" width="3300" height="2200" viewBox="0 0 3300 2200">
-        <g id="Notes"><text id="template-version" x="263" y="1933">Template v.4.0</text></g>
+        <g id="Notes">
+        <rect id="artboard" fill="white" width="3300" height="2200" x="0" y="0"/>
+        <text id="template-version" x="263" y="1933">Template v.\(settings.template).0</text>
+        </g>
         <g id="Guides" stroke="#27aae1" stroke-width="0.5">
         \(guides)</g>
         <g id="Symbols" fill="black">
@@ -441,9 +594,10 @@ func build(_ options: Settings) throws {
     guard !fm.fileExists(atPath: out.path) else { throw Problem("Output already exists. Choose a new directory.") }
     let mask = try Mask(loadImage(options.source), options)
     print("Ink: \(mask.mode.rawValue) · threshold: \(mask.threshold)")
-    let path = try trace(mask, settings: options)
+    let rings = try trace(mask, settings: options)
+    let path = try draw(rings)
     let png = try preview(path, mask: mask)
-    let svg = try symbolSVG(path, three: options.threeWeights)
+    let svg = try symbolSVG(path, rings: rings, settings: options)
     let name = options.name
     let staging = out.deletingLastPathComponent().appendingPathComponent(".symbol-" + UUID().uuidString)
     let catalog = staging.appendingPathComponent("Assets.xcassets")
