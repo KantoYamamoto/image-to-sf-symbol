@@ -1,0 +1,13 @@
+name: Test custom symbols
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tests/run.sh

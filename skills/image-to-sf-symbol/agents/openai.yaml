@@ -1,0 +1,4 @@
+interface:
+  display_name: "Image to SF Symbol"
+  short_description: "Trace artwork into custom symbols for Xcode"
+  default_prompt: "Use $image-to-sf-symbol to turn this image into a custom SF Symbol and check it in Xcode."

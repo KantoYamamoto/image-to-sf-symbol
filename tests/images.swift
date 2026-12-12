@@ -1,0 +1,61 @@
+import AppKit
+
+let root = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+func file(_ name: String) -> URL { root.appendingPathComponent(name) }
+
+func fixture(_ name: String, paper: NSColor, ink: NSColor) throws {
+    let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: 240, pixelsHigh: 160, bitsPerSample: 8,
+        samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+        bytesPerRow: 0, bitsPerPixel: 32)!
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    paper.setFill()
+    CGRect(x: 0, y: 0, width: 240, height: 160).fill(using: .copy)
+    ink.setFill()
+    let ring = NSBezierPath(ovalIn: CGRect(x: 60, y: 20, width: 120, height: 120))
+    ring.appendOval(in: CGRect(x: 80, y: 40, width: 80, height: 80))
+    ring.windingRule = .evenOdd
+    ring.fill()
+    CGRect(x: 12, y: 125, width: 22, height: 22).fill()
+    NSGraphicsContext.restoreGraphicsState()
+    try rep.representation(using: name.hasSuffix("png") ? .png : .jpeg, properties: [:])!.write(to: file(name))
+}
+
+func read(_ name: String) throws -> NSBitmapImageRep {
+    try NSBitmapImageRep(data: Data(contentsOf: file(name)))!
+}
+
+if CommandLine.arguments[1] == "make" {
+    try fixture("clear.png", paper: .clear, ink: .white)
+    try fixture("light.jpg", paper: .black, ink: .white)
+    try fixture("dark.jpg", paper: .white, ink: .black)
+    try fixture("blank.png", paper: .white, ink: .white)
+    let narrow = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+        <rect x="10" y="10" width="35" height="80"/><rect x="46" y="10" width="35" height="80"/>
+        </svg>
+        """
+    try narrow.write(to: file("narrow.svg"), atomically: true, encoding: .utf8)
+} else {
+    for name in ["png", "jpeg", "dark"] {
+        let rep = try read("\(name)/preview.png")
+        func filled(_ x: Int, _ y: Int) -> Bool { rep.colorAt(x: x, y: y)!.redComponent < 0.5 }
+        precondition(rep.pixelsWide == 768 && rep.pixelsHigh == 512)
+        precondition(filled(72, 75) && !filled(72, 437), "Top-left detail changed orientation")
+        precondition(!filled(384, 256) && filled(544, 256), "Ring or hole missing")
+        precondition(!filled(1, 1), "Unexpected background")
+    }
+    let proof = try read("with spaces/proof.png")
+    func ink(_ row: Int) -> Int {
+        var count = 0
+        for y in (row * 90)..<(row * 90 + 90) {
+            for x in 880..<1060 {
+                if proof.colorAt(x: x, y: y)!.redComponent < 0.5 { count += 1 }
+            }
+        }
+        return count
+    }
+    let masses = [ink(0), ink(1), ink(2)]
+    precondition(masses[0] > 0 && masses[0] < masses[1] && masses[1] < masses[2], "Weight order: \(masses)")
+}

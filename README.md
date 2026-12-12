@@ -1,0 +1,83 @@
+# Image to SF Symbol
+
+Turn an icon, logo or sketch into a custom SF Symbol for SwiftUI and UIKit. One skill works with **Codex and Claude Code** on macOS. [日本語ガイド](README.ja.md)
+
+![A lighthouse rendered by AppKit at five sizes in Light, Regular and Bold on two backgrounds](examples/proof.png)
+
+The [source lighthouse](examples/beacon.svg) after Xcode compilation, rendered by AppKit at 13, 17, 24, 32 and 40 pt. The three weights change the outline while keeping the same layout width.
+
+## Install
+
+Run this in your project with Node.js and npm available. Omit either agent name to install for just one.
+
+```sh
+npx skills add KantoYamamoto/image-to-sf-symbol --skill image-to-sf-symbol -a codex claude-code
+```
+
+Alternatively, copy the whole [skill folder](skills/image-to-sf-symbol) into `.agents/skills/` for [Codex](https://developers.openai.com/codex/skills/) or `.claude/skills/` for [Claude Code](https://code.claude.com/docs/en/skills). Start a new session in the project.
+
+Use macOS 13+ with Swift. The scripts use Apple frameworks and run locally without package downloads or image upload services. Your coding agent may still send inputs to its model provider. The compiled preview needs full Xcode selected as the developer directory.
+
+## Try it
+
+Attach a file or reference a path in your project.
+
+**Codex**
+
+```text
+$image-to-sf-symbol Turn assets/beacon.png into custom.beacon.
+Check all three weights and show me the 17 pt result before integrating.
+```
+
+**Claude Code**
+
+```text
+/image-to-sf-symbol Simplify this photo into a recognizable silhouette for a tab bar.
+Keep the two windows visible. Generate a symbol set and show the proof.
+```
+
+Flat icons and transparent silhouettes work best. For a busy photo the agent first draws a simpler SVG using the recognizable features. This step depends on visual judgment. The Swift script itself traces contrast or transparency.
+
+## Run the example without an agent
+
+From a checkout of this repository, choose a new output directory.
+
+```sh
+scripts=skills/image-to-sf-symbol/scripts
+swift "$scripts/symbol.swift" examples/beacon.svg custom.beacon output --weights three
+swift "$scripts/check.swift" output
+```
+
+- Compare `output/preview.png` with the original. The overlap score measures fidelity to the selected mask, so inspect the subject and gaps yourself.
+- Open `output/proof.png` to see the compiled result. The checker runs `xcrun actool`, loads the asset from a temporary bundle and renders it with AppKit.
+- Copy **only** `output/Assets.xcassets/custom.beacon.symbolset` into your app's existing asset catalog. Check for an existing asset of that name first.
+
+```swift
+Image("custom.beacon")
+    .font(.system(size: 17, weight: .bold))
+```
+
+Use `UIImage(named: "custom.beacon")` in UIKit. This is an app asset. See [Apple’s guide to custom symbols](https://developer.apple.com/documentation/uikit/creating-custom-symbol-images-for-your-app).
+
+## Controls and limits
+
+Input can be PNG, JPEG, HEIC, WebP or a self-contained SVG with paths and basic shapes, up to 32 MB. The mask is sampled at 768 px on the long side. SVG input is re-traced and may lose fine geometry. Expand text and external references before use. If a sandbox decodes HEIC as blank, export a PNG or JPEG first.
+
+| Option | Effect |
+| --- | --- |
+| `--ink auto` | Select transparency or infer background polarity from the border. Override with `alpha`, `dark` or `light`. |
+| `--threshold 1…254` | Keep pixels at or above this ink level. Lower for broken lines. Default is automatic. |
+| `--min-area 0…5000` | Remove loops smaller than this many square pixels, including holes. Default 24. |
+| `--tolerance 0.5…5` | Simplify the outline in pixels. Default 1.35. Reduce to keep detail. |
+| `--weights regular` | Default. One monochrome drawing at S/M/L. |
+| `--weights three` | Add static Light and Bold at S/M/L. Reject offsets that change the contour count. |
+
+Review the smallest size even after checks pass. Narrow gaps may close visually. There is no continuous weight interpolation, multicolor layer authoring or animation metadata. Test in your app for final platform-specific placement.
+
+## Development
+
+Run `bash tests/run.sh` with Xcode. Tests cover mask polarity, orientation, holes, weight ordering in rendered pixels, rejected inputs, overwrite protection and compilation for macOS and iOS.
+
+The workflow draws inspiration from [custom-sf-symbol-skill](https://github.com/shenxiang11/custom-sf-symbol-skill), [Rasterless](https://github.com/dheerajponnaganti/rasterless) and [sfsymbol-generator](https://github.com/svkozak/skills). The tracing and export code is implemented here in Swift. No Apple glyphs are bundled.
+
+[MIT license](LICENSE)
