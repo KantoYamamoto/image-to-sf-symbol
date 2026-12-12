@@ -36,7 +36,11 @@ swift "$SKILL_DIR/scripts/check.swift" output
 
 Set `SKILL_DIR` to the directory containing this file. The first command creates `preview.png` plus `Assets.xcassets/custom.beacon.symbolset/`. The second requires full Xcode, compiles the catalog with actool, then loads the asset in AppKit and writes `proof.png` and `alignment.png`. If full Xcode is unavailable, report what was verified and show the trace preview.
 
+If the generator writes `ink-options.png`, inspect it before accepting the trace. The first mask is the exported selection. A dark or light mask can recover opaque details lost in the alpha silhouette. If another mask better matches the subject, rerun with its `--ink` flag in a new directory and check that output. Keep any explicit user choice.
+
 Compare source, preview and both charts visually. In `alignment.png` compare S/M/L against adjacent letters at 24 pt. Adjust optical spacing with `--left-margin` and `--right-margin` (default 8 each at Medium scale, negative values allowed). Check orientation, holes, isolated specks, baseline, apparent weight and readability at 13 and 17 pt on both backgrounds. Proof columns are 13, 17, 24, 32 and 40 pt. The overlap score compares the path against the selected binary mask. It cannot assess whether that mask depicts the intended subject.
+
+Read any `Review` lines from the checker. At 2×, these flag a 13 or 17 pt rendering with no pixel at 50% opacity or with fewer separate shapes or holes than the same weight at 64 pt. Inspect those weights in the first two proof columns. Widen gaps or strengthen thin strokes when needed. Report any remaining legibility issues.
 
 - Mixed background or opaque rectangle: choose `--ink dark` for dark marks, `light` for white marks or `alpha` for transparent silhouettes. Default `auto` uses transparency or edge brightness. If a transparent image contains opaque white cutouts, try `dark`.
 - If HEIC decoding yields a blank image in a restricted environment, retry with a PNG or JPEG export.

@@ -42,9 +42,7 @@ func rows(for svg: String) -> [Row] {
     return [("Regular", .regular)]
 }
 
-func proof(_ image: NSImage, rows: [Row], alignment: Bool, accents: Bool) throws -> Data {
-    let width = 1080
-    let height = alignment ? (rows.count + 1) * 112 : max(360, rows.count * 180)
+func surface(width: Int, height: Int, draw: () throws -> Void) throws -> NSBitmapImageRep {
     guard
         let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
@@ -55,36 +53,46 @@ func proof(_ image: NSImage, rows: [Row], alignment: Bool, accents: Bool) throws
     defer { NSGraphicsContext.restoreGraphicsState() }
     NSGraphicsContext.current = context
     let cg = context.cgContext
+    cg.clear(CGRect(x: 0, y: 0, width: width, height: height))
     cg.scaleBy(x: 2, y: 2)
-    let half = CGFloat(height) / 4
-    if alignment {
-        try drawAlignment(image, rows: rows, height: CGFloat(height) / 2)
-    } else {
-        let orange = NSColor(red: 0.76, green: 0.31, blue: 0.02, alpha: 1)
-        for dark in [false, true] {
-            let bottom = dark ? 0 : half
-            let ink = dark ? NSColor.white : NSColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1)
-            let paper = dark ? NSColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1) : .white
-            paper.setFill()
-            CGRect(x: 0, y: bottom, width: 540, height: half).fill()
-            for (index, row) in rows.enumerated() {
-                let y = bottom + half * (1 - (CGFloat(index) + 0.5) / CGFloat(rows.count))
-                (row.0 as NSString).draw(
-                    at: CGPoint(x: 24, y: y - 8),
-                    withAttributes: [
-                        .font: NSFont.systemFont(ofSize: 13, weight: row.1), .foregroundColor: ink,
-                    ])
-                for (column, size) in [13.0, 17, 24, 32, 40].enumerated() {
-                    let style = NSImage.SymbolConfiguration(pointSize: size, weight: row.1, scale: .medium)
-                        .applying(
-                            .init(paletteColors: accents ? [ink, dark ? .systemYellow : orange] : [ink]))
-                    guard let icon = image.withSymbolConfiguration(style), icon.size.width > 0 else {
-                        throw Failure("AppKit could not configure the symbol.")
+    try draw()
+    return rep
+}
+
+func proof(_ image: NSImage, rows: [Row], alignment: Bool, accents: Bool) throws -> Data {
+    let width = 1080
+    let height = alignment ? (rows.count + 1) * 112 : max(360, rows.count * 180)
+    let rep = try surface(width: width, height: height) {
+        let half = CGFloat(height) / 4
+        if alignment {
+            try drawAlignment(image, rows: rows, height: CGFloat(height) / 2)
+        } else {
+            let orange = NSColor(red: 0.76, green: 0.31, blue: 0.02, alpha: 1)
+            for dark in [false, true] {
+                let bottom = dark ? 0 : half
+                let ink = dark ? NSColor.white : NSColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1)
+                let paper = dark ? NSColor(red: 0.08, green: 0.13, blue: 0.24, alpha: 1) : .white
+                paper.setFill()
+                CGRect(x: 0, y: bottom, width: 540, height: half).fill()
+                for (index, row) in rows.enumerated() {
+                    let y = bottom + half * (1 - (CGFloat(index) + 0.5) / CGFloat(rows.count))
+                    (row.0 as NSString).draw(
+                        at: CGPoint(x: 24, y: y - 8),
+                        withAttributes: [
+                            .font: NSFont.systemFont(ofSize: 13, weight: row.1), .foregroundColor: ink,
+                        ])
+                    for (column, size) in [13.0, 17, 24, 32, 40].enumerated() {
+                        let style = NSImage.SymbolConfiguration(pointSize: size, weight: row.1, scale: .medium)
+                            .applying(
+                                .init(paletteColors: accents ? [ink, dark ? .systemYellow : orange] : [ink]))
+                        guard let icon = image.withSymbolConfiguration(style), icon.size.width > 0 else {
+                            throw Failure("AppKit could not configure the symbol.")
+                        }
+                        let x = 145.0 + CGFloat(column) * 85
+                        icon.draw(
+                            at: CGPoint(x: x - icon.size.width / 2, y: y - icon.size.height / 2),
+                            from: .zero, operation: .sourceOver, fraction: 1)
                     }
-                    let x = 145.0 + CGFloat(column) * 85
-                    icon.draw(
-                        at: CGPoint(x: x - icon.size.width / 2, y: y - icon.size.height / 2),
-                        from: .zero, operation: .sourceOver, fraction: 1)
                 }
             }
         }
@@ -136,6 +144,81 @@ func drawAlignment(_ image: NSImage, rows: [Row], height: CGFloat) throws {
     }
 }
 
+// Measure the rendered symbol at 2×, including the interpolation selected by AppKit.
+// Diagonally adjacent ink stays connected, while a gap needs a clear pixel-wide path.
+func regions(_ pixels: [Bool], width: Int, ink: Bool) -> Int {
+    var visited = [Bool](repeating: false, count: pixels.count)
+    var count = 0
+    let offsets =
+        ink ? [-width - 1, -width, -width + 1, -1, 1, width - 1, width, width + 1] : [-width, -1, 1, width]
+    for start in pixels.indices where pixels[start] == ink && !visited[start] {
+        count += 1
+        var pending = [start]
+        visited[start] = true
+        while let i = pending.popLast() {
+            for step in offsets {
+                let j = i + step
+                guard pixels.indices.contains(j), abs(i % width - j % width) <= 1,
+                    pixels[j] == ink, !visited[j]
+                else { continue }
+                visited[j] = true
+                pending.append(j)
+            }
+        }
+    }
+    return count
+}
+
+struct Detail {
+    let parts: Int, holes: Int
+}
+
+func detail(_ image: NSImage, weight: NSFont.Weight, size: CGFloat) throws -> Detail {
+    let style = NSImage.SymbolConfiguration(pointSize: size, weight: weight, scale: .medium)
+        .applying(.init(paletteColors: [.black]))
+    guard let icon = image.withSymbolConfiguration(style) else { throw Failure("Missing symbol.") }
+    // Leave a transparent border so the exterior is exactly one background region.
+    let w = Int(ceil(icon.size.width)) * 2 + 4
+    let h = Int(ceil(icon.size.height)) * 2 + 4
+    let rep = try surface(width: w, height: h) {
+        icon.draw(
+            at: CGPoint(x: CGFloat(w) / 4 - icon.size.width / 2, y: CGFloat(h) / 4 - icon.size.height / 2),
+            from: .zero, operation: .sourceOver, fraction: 1)
+    }
+    guard let bytes = rep.bitmapData else { throw Failure("Unable to sample the symbol.") }
+    let alpha = withExtendedLifetime(rep) { (0..<(w * h)).map { bytes[4 * $0 + 3] } }
+    let pixels = alpha.map { $0 >= 128 }
+    return Detail(
+        parts: regions(pixels, width: w, ink: true),
+        holes: regions(pixels, width: w, ink: false) - 1)
+}
+
+func smallSizeWarnings(_ image: NSImage, rows: [Row]) throws -> [String] {
+    let references = try rows.map { try detail(image, weight: $0.1, size: 64) }
+    var warnings = [String]()
+    for size in [13, 17] {
+        var faint = [String]()
+        var merged = [String]()
+        var lostHoles = [String]()
+        for ((label, weight), reference) in zip(rows, references) {
+            let small = try detail(image, weight: weight, size: CGFloat(size))
+            if small.parts == 0 {
+                faint.append(label)
+                continue
+            }
+            if small.parts < reference.parts { merged.append(label) }
+            if small.holes < reference.holes { lostHoles.append(label) }
+        }
+        for (issue, labels) in [
+            ("faint strokes", faint), ("fewer separate shapes", merged),
+            ("fewer openings", lostHoles),
+        ] where !labels.isEmpty {
+            warnings.append("Review \(size) pt in proof.png · \(issue) · \(labels.joined(separator: ", "))")
+        }
+    }
+    return warnings
+}
+
 func verify(_ output: URL) throws {
     let fm = FileManager.default
     let catalog = output.appendingPathComponent("Assets.xcassets")
@@ -157,12 +240,14 @@ func verify(_ output: URL) throws {
     }
     let weights = rows(for: svg)
     let accents = svg.contains("hierarchical-1:secondary")
+    let warnings = try smallSizeWarnings(image, rows: weights)
     let chart = try proof(image, rows: weights, alignment: true, accents: accents)
     try proof(image, rows: weights, alignment: false, accents: accents).write(
         to: destination, options: .withoutOverwriting)
     try chart.write(to: alignment, options: .withoutOverwriting)
     print("Text alignment · \(weights.count) weights × 3 scales: \(alignment.path)")
     print("AppKit rendered \(name) at 13, 17, 24, 32 and 40 pt: \(destination.path)")
+    for warning in warnings { print(warning) }
 }
 
 do {

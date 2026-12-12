@@ -63,6 +63,26 @@ Image("custom.beacon")
 
 Use `UIImage(named: "custom.beacon")` in UIKit. This is an app asset. See [Apple’s guide to custom symbols](https://developer.apple.com/documentation/technologyoverviews/creating-custom-sf-symbols).
 
+## Keep opaque white cutouts
+
+The [button](examples/button.svg) uses white fills for the four thread holes. Alpha alone turns it into a disk. When `--ink auto` selects alpha and brightness separates substantial areas of opaque ink, `ink-options.png` shows the selected mask first, followed by alternatives.
+
+![Alpha selects a disk, dark selects the button with holes, light selects four dots](examples/ink-options.png)
+
+Choose the mask that preserves the intended detail. For this button, rerun with `--ink dark` in a fresh directory.
+
+```sh
+swift "$scripts/symbol.swift" examples/button.svg custom.button button-auto
+swift "$scripts/symbol.swift" examples/button.svg custom.button button-dark --ink dark
+swift "$scripts/check.swift" button-dark
+```
+
+## Read small-size warnings
+
+The checker renders each weight with AppKit at 2×. A `Review` line flags a 13 or 17 pt sample if no pixel reaches 50% opacity or if fewer separate shapes or enclosed holes survive than at 64 pt in the same weight. These are visual review prompts. Inspect the first two columns of `proof.png` and consider thickening faint strokes or widening gaps. Pixel placement and device scale can change the result.
+
+With `--weights variable`, the generator uses filled area and total contour length to limit how much it thins the Ultralight source on fine line drawings.
+
 ## Controls and limits
 
 Input can be PNG, JPEG, HEIC, WebP or a self-contained SVG with paths and basic shapes, up to 32 MB. The mask is sampled at 768 px on the long side. SVG input is re-traced and may lose fine geometry. Expand text and external references before use. If a sandbox decodes HEIC as blank, export a PNG or JPEG first.

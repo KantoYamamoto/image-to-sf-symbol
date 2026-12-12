@@ -70,6 +70,10 @@ struct Settings {
             default: throw Problem(usage)
             }
         }
+        guard !(accents && weights == .three) else {
+            throw Problem(
+                "Accent layers need stable contour order. Use --weights regular or variable, or --layers single.")
+        }
     }
 }
 
@@ -152,10 +156,35 @@ func split(_ values: [Int]) throws -> Int {
     return result
 }
 
+// Both the comparison sheet and the exported symbol use this same thresholding step.
+struct Selection {
+    let mode: Ink, threshold: Int
+    let pixels: [Bool]
+
+    init(_ ink: Ink, alpha: [Int], luma: [Int], threshold: Int?) throws {
+        let values: [Int]
+        // Premultiplied RGB lets both luminance modes ignore transparent pixels.
+        switch ink {
+        case .alpha: values = alpha
+        case .light: values = luma
+        case .dark: values = zip(alpha, luma).map { max(0, $0 - $1) }
+        case .auto: throw Problem("Choose an ink before thresholding.")
+        }
+        let cutoff = try threshold ?? split(values)
+        mode = ink
+        self.threshold = cutoff
+        pixels = values.map { $0 >= cutoff }
+        guard pixels.contains(true), pixels.contains(false) else {
+            throw Problem("Mask is empty or solid. Adjust --ink or --threshold, or add padding.")
+        }
+    }
+}
+
 struct Mask {
     let width: Int, height: Int
-    let pixels: [Bool]
-    let mode: Ink, threshold: Int
+    let selected: Selection
+    var pixels: [Bool] { selected.pixels }
+    let alternatives: [Selection]
 
     init(_ image: NSImage, _ settings: Settings) throws {
         let size = image.size
@@ -190,19 +219,26 @@ struct Mask {
                 ink = border.sorted()[border.count / 2] >= midpoint ? .dark : .light
             }
         }
-        // Premultiplied RGB lets both luminance modes ignore transparent pixels.
-        let values: [Int]
-        switch ink {
-        case .alpha, .auto: values = alpha
-        case .light: values = luma
-        case .dark: values = zip(alpha, luma).map { max(0, $0 - $1) }
+        selected = try Selection(ink, alpha: alpha, luma: luma, threshold: settings.threshold)
+        // Only flag meaningful splits inside the opaque foreground. Ignoring
+        // translucent edges avoids comparing a flat mark to its antialiasing.
+        guard settings.ink == .auto, ink == .alpha else {
+            alternatives = []
+            return
         }
-        let cutoff = try settings.threshold ?? split(values)
-        mode = ink
-        threshold = cutoff
-        pixels = values.map { $0 >= cutoff }
-        guard pixels.contains(true), pixels.contains(false) else {
-            throw Problem("Mask is empty or solid. Adjust --ink or --threshold, or add padding.")
+        let solid = alpha.indices.filter { alpha[$0] >= 240 }
+        let tones = solid.map { luma[$0] }
+        guard let low = tones.min(), let high = tones.max(), high - low > 32 else {
+            alternatives = []
+            return
+        }
+        let minimum = max(24, solid.count / 100)
+        alternatives = [Ink.dark, .light].compactMap { mode in
+            guard let candidate = try? Selection(mode, alpha: alpha, luma: luma, threshold: settings.threshold)
+            else { return nil }
+            var kept = 0
+            for i in solid where candidate.pixels[i] { kept += 1 }
+            return min(kept, solid.count - kept) >= minimum ? candidate : nil
         }
     }
 }
@@ -250,10 +286,10 @@ extension Mask {
 
 func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
 
-func area(_ loop: [CGPoint]) -> CGFloat {
+func signedArea(_ loop: [CGPoint]) -> CGFloat {
     var sum: CGFloat = 0
     for (a, b) in zip(loop, loop.dropFirst() + [loop[0]]) { sum += a.x * b.y - a.y * b.x }
-    return abs(sum) / 2
+    return sum / 2
 }
 
 // Iterative Douglas–Peucker on a ring split at its most distant vertex.
@@ -293,7 +329,7 @@ func trace(_ mask: Mask, settings: Settings) throws -> [[CGPoint]] {
     var removed = 0
     var nodes = 0
     for loop in try mask.contours() {
-        guard area(loop) >= CGFloat(settings.minArea) else {
+        guard abs(signedArea(loop)) >= CGFloat(settings.minArea) else {
             removed += 1
             continue
         }
@@ -309,7 +345,8 @@ func trace(_ mask: Mask, settings: Settings) throws -> [[CGPoint]] {
     print("Contours: \(rings.count) · nodes: \(nodes) · discarded: \(removed)")
     guard rings.count > 0 else { throw Problem("No usable contours. Lower --min-area or --tolerance.") }
     guard rings.count <= 128, nodes <= 3000 else {
-        throw Problem("Shape too complex for an icon. Redraw the key silhouette or simplify the mask.")
+        throw Problem(
+            "Limit exceeded (128 contours, 3000 nodes). Simplify the drawing or raise --min-area for specks.")
     }
     return rings
 }
@@ -456,10 +493,21 @@ func variants(_ base: CGPath, rings: [[CGPoint]], scale: CGFloat, mode: Weights)
         guard loops(base.normalized(using: .winding)) == rings.count else {
             throw Problem("Regular has intersecting contours. Separate the paths before interpolating.")
         }
+        // Insetting by d removes approximately perimeter × d of ink. Limit
+        // this to half the net ink area so thin drawings survive Ultralight.
+        // Hole boundaries add to the perimeter but subtract from the area.
+        let inkArea = abs(rings.map(signedArea).reduce(0, +))
+        var perimeter: CGFloat = 0
+        for ring in rings {
+            for (a, b) in zip(ring, ring.dropFirst() + [ring[0]]) { perimeter += distance(a, b) }
+        }
+        let insetLimit = inkArea * scale / (2 * perimeter)
         func extreme(_ direction: CGFloat) throws -> CGPath {
-            for radius in [2.4, 2.0, 1.7, 1.4] {
+            let limit = direction < 0 ? min(2.4, insetLimit) : 2.4
+            let radii = [limit] + [2.0, 1.7, 1.4].filter { $0 < limit }
+            for radius in radii {
                 if let result = try? source(radius * direction) {
-                    print("Boundary offset: \(radius * direction) at medium scale")
+                    print(String(format: "Boundary offset: %.3f at medium scale", radius * direction))
                     return result
                 }
             }
@@ -483,10 +531,7 @@ func variants(_ base: CGPath, rings: [[CGPoint]], scale: CGFloat, mode: Weights)
 // compound path as their outer contour across all interpolation sources.
 func primaryContours(_ rings: [[CGPoint]], settings: Settings) throws -> Set<Int>? {
     guard settings.accents else { return nil }
-    guard settings.weights != .three else {
-        throw Problem("Accent layers need stable contour order. Use --weights regular or variable.")
-    }
-    let areas = rings.map(area)
+    let areas = rings.map { abs(signedArea($0)) }
     guard let main = areas.indices.max(by: { areas[$0] < areas[$1] }) else { throw Problem("Empty shape.") }
     let outline = try draw([rings[main]])
     let group = Set(rings.indices.filter { $0 == main || outline.contains(rings[$0][0]) })
@@ -588,12 +633,50 @@ func preview(_ path: CGPath, mask: Mask) throws -> Data {
     return png
 }
 
+func comparison(_ mask: Mask) throws -> Data {
+    let choices = [mask.selected] + mask.alternatives
+    let w = mask.width
+    let h = mask.height
+    let images = try choices.map { choice in
+        let rep = try bitmap(w, h) {}
+        guard let bytes = rep.bitmapData else { throw Problem("Cannot draw ink comparison.") }
+        for i in choice.pixels.indices {
+            let value: UInt8 = choice.pixels[i] ? 0 : 255
+            bytes[4 * i] = value
+            bytes[4 * i + 1] = value
+            bytes[4 * i + 2] = value
+            bytes[4 * i + 3] = 255
+        }
+        return rep
+    }
+    let sheet = try bitmap(320 * choices.count, 356) {
+        NSColor.white.setFill()
+        CGRect(x: 0, y: 0, width: 320 * choices.count, height: 356).fill()
+        let scale = 280 / CGFloat(max(w, h))
+        for (index, choice) in choices.enumerated() {
+            let x = CGFloat(320 * index + 160)
+            let box = CGRect(x: 0, y: 0, width: CGFloat(w) * scale, height: CGFloat(h) * scale)
+            images[index].draw(in: box.offsetBy(dx: x - box.midX, dy: 198 - box.midY))
+            let title = "--ink \(choice.mode.rawValue)" + (index == 0 ? "  (auto)" : "")
+            let style: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedSystemFont(ofSize: 19, weight: .medium), .foregroundColor: NSColor.black,
+            ]
+            let width = (title as NSString).size(withAttributes: style).width
+            (title as NSString).draw(at: CGPoint(x: x - width / 2, y: 18), withAttributes: style)
+        }
+    }
+    guard let png = sheet.representation(using: .png, properties: [:]) else {
+        throw Problem("PNG encoding failed.")
+    }
+    return png
+}
+
 func build(_ options: Settings) throws {
     let fm = FileManager.default
     let out = options.destination
     guard !fm.fileExists(atPath: out.path) else { throw Problem("Output already exists. Choose a new directory.") }
     let mask = try Mask(loadImage(options.source), options)
-    print("Ink: \(mask.mode.rawValue) · threshold: \(mask.threshold)")
+    print("Ink: \(mask.selected.mode.rawValue) · threshold: \(mask.selected.threshold)")
     let rings = try trace(mask, settings: options)
     let path = try draw(rings)
     let png = try preview(path, mask: mask)
@@ -612,6 +695,12 @@ func build(_ options: Settings) throws {
     }
     try svg.write(to: asset.appendingPathComponent(name + ".svg"), atomically: true, encoding: .utf8)
     try png.write(to: staging.appendingPathComponent("preview.png"))
+    if !mask.alternatives.isEmpty {
+        try comparison(mask).write(to: staging.appendingPathComponent("ink-options.png"))
+        print(
+            "Alpha can hide opaque details. Compare ink-options.png and rerun with the preferred --ink in a new directory."
+        )
+    }
     try fm.moveItem(at: staging, to: out)
     print(out.appendingPathComponent("Assets.xcassets/\(name).symbolset").path)
 }
