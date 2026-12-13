@@ -15,6 +15,7 @@ Start with the intended action or content. Compare the design with a similar sys
 Inspect the source and the intended use. Preserve the identifying outline, internal holes and intentional asymmetry. Use a short asset name such as `custom.beacon` that fits the project.
 
 - For a flat icon or silhouette, trace the supplied file directly. SVG input also goes through a mask, so strokes and overlapping shapes can become one outline.
+- For pixel art, set `--pixel-grid` to the number of cells along the longer edge (8–128). Use Regular to keep exact square cells and omit `--tolerance`. Try a smaller grid for a chunkier look, checking the original against the result for lost holes and asymmetry. Inspect at display size because the system can antialias the edges.
 - For a photo, sketch or busy illustration, identify the subject and the one or two details that distinguish it at 17 pt. If the silhouette alone works, use a cropped high-contrast or transparent input. Otherwise draw a simplified, self-contained SVG in the workspace using paths and basic shapes. Use a tight viewBox, consistent stroke widths, rounded joins where appropriate, and transparent gaps. Remove texture, shadows, lighting and perspective detail that disappear at small sizes. Keep the source intact. Tell the user about the redraw.
 - For exact logo reproduction, preserve proportions and letterforms. If separation or simplification changes the mark, explain the limitation and request a clean source when needed. Never present a guessed reconstruction as an exact trace.
 
@@ -45,7 +46,7 @@ Read any `Review` lines from the checker. At 2×, these flag a 13 or 17 pt rende
 - Mixed background or opaque rectangle: choose `--ink dark` for dark marks, `light` for white marks or `alpha` for transparent silhouettes. Default `auto` uses transparency or edge brightness. If a transparent image contains opaque white cutouts, try `dark`.
 - If HEIC decoding yields a blank image in a restricted environment, retry with a PNG or JPEG export.
 - Broken lines or clogged holes: lower or raise `--threshold` (1–254) respectively. Higher values retain less ink.
-- Specks or lost details: adjust `--min-area` (default 24 square pixels) or `--tolerance` (default 1.35 pixels). Lower values retain more detail. The long edge is sampled at 768 px.
+- Specks or lost details: adjust `--min-area` (default 24 square pixels) or `--tolerance` (default 1.35 pixels). Lower values retain more detail. The default long edge is 768 px. Pixel grids use whole cells within that limit.
 - If an offset merges shapes or erases fine detail, widen the gaps in a redraw or use a static mode. If interpolation was requested, explain any fallback. Verify that the lightest strokes remain visible and the heaviest openings stay clear.
 
 ## Deliver

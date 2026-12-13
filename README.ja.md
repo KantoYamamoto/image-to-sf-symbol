@@ -61,6 +61,19 @@ Image("custom.beacon")
 
 UIKitでは `UIImage(named: "custom.beacon")` で読み込みます。最終的な位置や周囲の文字とのバランスは、使うアプリの画面でも確認してください。
 
+## ドット絵の角を残す
+
+[15×13マスのハート](examples/pixel-heart.svg)では、長辺のマス数を15に指定します。白い光沢を抜くには暗い部分を選びます。
+
+```sh
+swift "$scripts/symbol.swift" examples/pixel-heart.svg custom.heart heart --pixel-grid 15 --ink dark
+swift "$scripts/check.swift" heart
+```
+
+`--pixel-grid` は8〜128の範囲で指定します。24×24pxのドット絵なら、まず24で元のマス目を保ちます。16に下げると粗い表現になりますが、小さな穴や左右の対称性を失うことがあります。短辺は縦横比に合わせて整数に丸めます。各マスを正方形にするため、作業画像の長辺は768px以下の最大の倍数になります。
+
+角をすべて残すので `--tolerance` とは併用できません。元のマス目を重視するなら標準のRegularを使います。別のウェイトでは線の太さが変わり、実際の画面では拡大率や配置によって輪郭にぼかしが入ることがあります。
+
 ## 白い穴が埋まるとき
 
 [ボタンのSVG](examples/button.svg)には、白で塗った糸通しの穴が4つあります。背景の透過だけで輪郭を選ぶと、穴まで塗られて丸い円になります。
@@ -83,7 +96,7 @@ swift "$scripts/check.swift" button-dark
 
 ## 変換の調整
 
-PNG、JPEG、HEIC、WebP、基本図形やパスで構成したSVGに対応します。入力は32 MBまでです。SVGも長辺768pxで輪郭を取り直すので、細部が変わることがあります。HEICが制限付きの環境で単色になる場合は、PNGやJPEGに書き出してから試してください。
+PNG、JPEG、HEIC、WebP、基本図形やパスで構成したSVGに対応します。入力は32 MBまでです。標準設定ではSVGも長辺768pxで輪郭を取り直すので、細部が変わることがあります。HEICが制限付きの環境で単色になる場合は、PNGやJPEGに書き出してから試してください。
 
 | 困りごと | 試すこと |
 | --- | --- |
