@@ -59,6 +59,21 @@ if CommandLine.arguments[1] == "make" {
     let wide = narrow.replacingOccurrences(of: "x=\"46\"", with: "x=\"55\"")
     try wide.write(to: file("wide.svg"), atomically: true, encoding: .utf8)
 } else {
+    // A 15×13 source cannot divide 768 evenly. Every cell must still be a
+    // solid 51×51 square, including the notch, highlight and one-cell tip.
+    let grid = [
+        "...............", "...###...###...", "..#####.#####..", ".##..#########.",
+        ".##.##########.", ".#############.", "..###########..", "...#########...",
+        "....#######....", ".....#####.....", "......###......", ".......#.......", "...............",
+    ].map { Array($0) }
+    let pixel = try read("pixel/preview.png")
+    precondition(pixel.pixelsWide == 765 && pixel.pixelsHigh == 663)
+    for y in 0..<pixel.pixelsHigh {
+        for x in 0..<pixel.pixelsWide {
+            let expected: CGFloat = grid[y / 51][x / 51] == "#" ? 0 : 1
+            precondition(pixel.colorAt(x: x, y: y)!.redComponent == expected, "Pixel mismatch at \(x),\(y)")
+        }
+    }
     let options = try read("auto/ink-options.png")
     precondition(options.pixelsWide == 960)
     for (column, expected) in [[true, true], [false, true], [true, false]].enumerated() {

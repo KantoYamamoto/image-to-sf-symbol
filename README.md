@@ -63,6 +63,19 @@ Image("custom.beacon")
 
 Use `UIImage(named: "custom.beacon")` in UIKit. This is an app asset. See [Apple’s guide to custom symbols](https://developer.apple.com/documentation/technologyoverviews/creating-custom-sf-symbols).
 
+## Keep pixel art square
+
+For this [15 × 13 heart](examples/pixel-heart.svg), set the long edge to 15 cells. Select dark ink to cut out the white highlight.
+
+```sh
+swift "$scripts/symbol.swift" examples/pixel-heart.svg custom.heart heart --pixel-grid 15 --ink dark
+swift "$scripts/check.swift" heart
+```
+
+Use `--pixel-grid 8…128` with the original long edge for pixel art. Try 16 on a 24 × 24 sprite for a chunkier silhouette, then check symmetry and small holes. The short edge rounds to the nearest cell. The working image uses the largest integer cell size that fits within 768 pixels.
+
+The grid keeps every corner, so omit `--tolerance`. Use the default Regular weight for exact cell boundaries. Other weights offset the edges. The system renderer can still antialias a symbol at display size.
+
 ## Keep opaque white cutouts
 
 The [button](examples/button.svg) uses white fills for the four thread holes. Alpha alone turns it into a disk. When `--ink auto` selects alpha and brightness separates substantial areas of opaque ink, `ink-options.png` shows the selected mask first, followed by alternatives.
@@ -85,7 +98,7 @@ With `--weights variable`, the generator uses filled area and total contour leng
 
 ## Controls and limits
 
-Input can be PNG, JPEG, HEIC, WebP or a self-contained SVG with paths and basic shapes, up to 32 MB. The mask is sampled at 768 px on the long side. SVG input is re-traced and may lose fine geometry. Expand text and external references before use. If a sandbox decodes HEIC as blank, export a PNG or JPEG first.
+Input can be PNG, JPEG, HEIC, WebP or a self-contained SVG with paths and basic shapes, up to 32 MB. By default, the mask is sampled at 768 px on the long side. SVG input is re-traced and may lose fine geometry. Expand text and external references before use. If a sandbox decodes HEIC as blank, export a PNG or JPEG first.
 
 | Option | Effect |
 | --- | --- |

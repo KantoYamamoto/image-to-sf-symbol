@@ -42,6 +42,9 @@ grep -q 'Review 13 pt .*faint strokes.*Regular' "$work/hairline.log"
 grep -q 'Review 13 pt .*fewer openings.*Regular' "$work/hole.log"
 grep -q 'Review 13 pt .*fewer separate shapes.*Regular' "$work/narrow.log"
 if grep -q 'Review ' "$work/wide.log"; then exit 1; fi
+
+"$work/symbol" examples/pixel-heart.svg custom.heart "$work/pixel" --pixel-grid 15 --ink dark
+"$work/check" "$work/pixel"
 swift tests/images.swift check "$work"
 
 # Xcode 26 introduced template v7. Retain coverage on older toolchains.
@@ -59,11 +62,14 @@ expect_failure "$work/symbol" "$work/narrow.svg" narrow "$work/bad" --weights va
 expect_failure "$work/symbol" "$work/missing.svg" layered "$work/bad" --weights three --layers accents
 grep -q 'Accent layers' "$work/log"
 expect_failure "$work/symbol" examples/beacon.svg wrong "$work/bad" --template 99
+expect_failure "$work/symbol" examples/pixel-heart.svg x "$work/bad" --pixel-grid 7
+expect_failure "$work/symbol" examples/pixel-heart.svg x "$work/bad" --pixel-grid 129
+expect_failure "$work/symbol" examples/pixel-heart.svg x "$work/bad" --pixel-grid 15 --tolerance 1
 test ! -e "$work/bad"
 
 mkdir "$work/ios"
 xcrun actool --compile "$work/ios" --platform iphoneos --target-device iphone \
   --minimum-deployment-target 16.0 --output-format human-readable-text \
-  --warnings --errors "$work/with spaces/Assets.xcassets" "$work/variable/Assets.xcassets"
+  --warnings --errors "$work/with spaces/Assets.xcassets" "$work/variable/Assets.xcassets" "$work/pixel/Assets.xcassets"
 test -s "$work/ios/Assets.car"
 echo "All checks passed."

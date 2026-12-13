@@ -9,9 +9,10 @@ struct Problem: Error, CustomStringConvertible {
 
 let usage = """
     swift symbol.swift INPUT NAME OUTPUT [--ink auto|alpha|dark|light] [--threshold 1...254]
-                                        [--tolerance 0.5...5] [--min-area 0...5000] [--weights regular|three|variable]
+                                        [--tolerance 0.5...5 | --pixel-grid 8...128] [--min-area 0...5000] [--weights regular|three|variable]
                                         [--layers single|accents] [--template 4|7] [--left-margin N] [--right-margin N]
-    OUTPUT must be a new directory. Area and tolerance are measured on a 768 px working grid.
+    OUTPUT must be a new directory. --pixel-grid sets cells along the longer edge.
+    Area and tolerance are measured in working pixels (768 px or the largest whole-cell multiple below it).
     """
 
 enum Ink: String { case auto, alpha, dark, light }
@@ -25,6 +26,7 @@ struct Settings {
     var ink = Ink.auto
     var threshold: Int?
     var tolerance = 1.35
+    var pixelGrid: Int?
     var minArea = 24
     var weights = Weights.regular
     var accents = false
@@ -49,6 +51,9 @@ struct Settings {
             case "--threshold":
                 guard let n = Int(value), (1...254).contains(n) else { throw Problem(usage) }
                 threshold = n
+            case "--pixel-grid":
+                guard let n = Int(value), (8...128).contains(n) else { throw Problem(usage) }
+                pixelGrid = n
             case "--tolerance":
                 guard let n = Double(value), (0.5...5).contains(n) else { throw Problem(usage) }
                 tolerance = n
@@ -69,6 +74,9 @@ struct Settings {
                 minArea = n
             default: throw Problem(usage)
             }
+        }
+        if pixelGrid != nil && args.dropFirst(3).contains("--tolerance") {
+            throw Problem("Pixel tracing keeps every grid corner. Omit --tolerance or omit --pixel-grid.")
         }
         guard !(accents && weights == .three) else {
             throw Problem(
@@ -191,20 +199,33 @@ struct Mask {
         guard size.width > 0, size.height > 0, max(size.width, size.height).isFinite else {
             throw Problem("Image dimensions are invalid.")
         }
-        let factor = 768 / max(size.width, size.height)
+        let longEdge = settings.pixelGrid ?? 768
+        let factor = CGFloat(longEdge) / max(size.width, size.height)
         guard factor.isFinite else { throw Problem("Image dimensions are too small.") }
-        let w = Int((factor * size.width).rounded())
-        let h = Int((factor * size.height).rounded())
-        guard min(w, h) > 8 else { throw Problem("Crop to a less extreme aspect ratio.") }
+        let columns = Int((factor * size.width).rounded())
+        let rows = Int((factor * size.height).rounded())
+        let cell = 768 / longEdge
+        let w = columns * cell
+        let h = rows * cell
+        guard min(w, h) > 8 else { throw Problem("Crop to a less extreme aspect ratio or use a larger grid.") }
         width = w
         height = h
-        let raster = try bitmap(w, h) { image.draw(in: CGRect(x: 0, y: 0, width: w, height: h)) }
+        let raster = try bitmap(columns, rows) {
+            if settings.pixelGrid != nil {
+                NSGraphicsContext.current?.imageInterpolation = .none
+                NSGraphicsContext.current?.cgContext.setShouldAntialias(false)
+            }
+            image.draw(in: CGRect(x: 0, y: 0, width: columns, height: rows))
+        }
+        if settings.pixelGrid != nil { print("Pixel grid: \(columns) × \(rows) · cell: \(cell) px") }
         guard let bytes = raster.bitmapData else { throw Problem("Cannot read pixels.") }
         var alpha = [Int]()
         var luma = [Int]()
         var border = [Int]()
         for i in 0..<(w * h) {
-            let p = bytes + i * 4
+            // Expand each sample to a whole square. Never blend neighboring cells.
+            let sample = cell == 1 ? i : (i / w / cell) * columns + (i % w / cell)
+            let p = bytes + sample * 4
             let y = (54 * Int(p[0]) + 183 * Int(p[1]) + 19 * Int(p[2])) / 256
             alpha.append(Int(p[3]))
             luma.append(y)
@@ -333,7 +354,17 @@ func trace(_ mask: Mask, settings: Settings) throws -> [[CGPoint]] {
             removed += 1
             continue
         }
-        let p = simplify(loop, tolerance: settings.tolerance)
+        let p: [CGPoint]
+        if settings.pixelGrid != nil {
+            // Keep every right-angle turn, including one-cell notches.
+            p = loop.indices.compactMap { i in
+                let a = loop[(i + loop.count - 1) % loop.count]
+                let b = loop[(i + 1) % loop.count]
+                return a.x != b.x && a.y != b.y ? loop[i] : nil
+            }
+        } else {
+            p = simplify(loop, tolerance: settings.tolerance)
+        }
         let n = p.count
         guard n >= 3 else {
             removed += 1
